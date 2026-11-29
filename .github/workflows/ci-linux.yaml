@@ -56,6 +56,12 @@ jobs:
                       symfony-version: '7.4.*'
                       dependency-versions: 'lowest'
 
+                    # testing Symfony 8.2 from the branch of symfony/skeleton, which installs the released
+                    # versions: "^8" only resolves to a new minor version once the skeleton is tagged for it
+                    - php-version: '8.4'
+                      symfony-version: '8.2.x-dev'
+                      dependency-versions: 'highest'
+
                     # testing newest PHPUnit
                     - php-version: '8.5'
                       symfony-version: '8.*'
