@@ -260,10 +260,15 @@ final class MakeEntity extends AbstractMaker implements InputAwareMakerInterface
             $fileManagerOperations[$entityPath] = $manipulator;
 
             if ($newField instanceof ClassProperty) {
+                // the constructor asks for what is not nullable
+                $newField->promoted = true;
                 $manipulator->addEntityField($newField);
 
                 $currentFields[] = $newField->propertyName;
             } elseif ($newField instanceof EntityRelation) {
+                // only the constructor of the entity this command is run for is changed
+                $newField->setPromoteOwningSide($newField->getOwningClass() === $entityClassDetails->getFullName());
+
                 // both overridden below for OneToMany
                 $newFieldName = $newField->getOwningProperty();
                 if ($newField->isSelfReferencing() || $newField->getInverseClass() === $entityClassDetails->getFullName()) {
@@ -629,7 +634,7 @@ final class MakeEntity extends AbstractMaker implements InputAwareMakerInterface
         } else {
             $classProperty = new ClassProperty(propertyName: $fieldName, type: $type);
 
-            if ('string' === $type) {
+            if (\in_array($type, ['string', 'ascii_string'], true)) {
                 $classProperty->length = Validator::validateLength(array_shift($parts) ?: '255');
             } elseif ('decimal' === $type) {
                 $classProperty->precision = Validator::validatePrecision(array_shift($parts) ?: '10');
@@ -834,7 +839,7 @@ final class MakeEntity extends AbstractMaker implements InputAwareMakerInterface
         // this is a normal field
         $classProperty = new ClassProperty(propertyName: $fieldName, type: $type);
 
-        if ('string' === $type) {
+        if (\in_array($type, ['string', 'ascii_string'], true)) {
             // default to 255, avoid the question
             $classProperty->length = $io->ask('Field length', '255', Validator::validateLength(...));
         } elseif ('decimal' === $type) {

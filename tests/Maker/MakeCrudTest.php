@@ -374,7 +374,8 @@ class MakeCrudTest extends MakerTestCase
             // the "date_point", "day_point" and "time_point" types are registered when the Clock component is installed
             ->addExtraDependencies('symfony/clock')
             ->run(static function (MakerTestRunner $runner) {
-                $runner->runConsole('make:entity', [], '--no-interaction SweetFood --field=title:string --field=bakedAt:date_point --field=bestBefore:day_point --field=servedAt:time_point');
+                // nullable fields, because the controller creates the entity without arguments
+                $runner->runConsole('make:entity', [], '--no-interaction SweetFood --field=title:string? --field=bakedAt:date_point? --field=bestBefore:day_point? --field=servedAt:time_point?');
 
                 $runner->runMaker([], '--no-interaction SweetFood');
 
@@ -392,6 +393,26 @@ class MakeCrudTest extends MakerTestCase
                 self::assertStringContainsString("{{ sweet_food.servedAt ? sweet_food.servedAt|date('H:i:s') : '' }}", $index);
 
                 self::runCrudTest($runner, 'it_generates_crud_with_date_point_fields.php');
+            }),
+        ];
+
+        yield 'it_generates_crud_with_enum_fields' => [self::buildMakerTest()
+            ->run(static function (MakerTestRunner $runner) {
+                $runner->copy(
+                    'make-entity/entities/attributes/Enum/Role-basic.php',
+                    'src/Entity/Enum/Role.php'
+                );
+
+                // nullable fields, because the controller creates the entity without arguments
+                $runner->runConsole('make:entity', [], '--no-interaction SweetFood --field=title:string? --field=role:enum:Role?');
+
+                $runner->runMaker([], '--no-interaction SweetFood');
+
+                $index = file_get_contents($runner->getPath('templates/sweet_food/index.html.twig'));
+
+                self::assertStringContainsString("{{ sweet_food.role ? sweet_food.role.name : '' }}", $index);
+
+                self::runCrudTest($runner, 'it_generates_crud_with_enum_fields.php');
             }),
         ];
 
