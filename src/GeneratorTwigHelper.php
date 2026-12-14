@@ -11,6 +11,8 @@
 
 namespace Symfony\Bundle\MakerBundle;
 
+use Symfony\Bundle\MakerBundle\Doctrine\DoctrineHelper;
+
 /**
  * @author Sadicov Vladimir <sadikoff@gmail.com>
  */
@@ -26,13 +28,19 @@ final class GeneratorTwigHelper
         $twigField = preg_replace_callback('/(?!^)_([a-z0-9])/', static fn ($s) => strtoupper($s[1]), $field['fieldName']);
         $printCode = $entity.'.'.str_replace('_', '', $twigField);
 
+        // Twig cannot print an enum case, so print its name. A column that stores
+        // an array, such as "json", holds a list of cases: the match below prints it.
+        if (isset($field['enumType']) && 'array' !== DoctrineHelper::getPropertyTypeForColumn($field['type'])) {
+            return $printCode.' ? '.$printCode.'.name : \'\'';
+        }
+
         match ($field['type']) {
             'datetimetz_immutable', 'datetimetz' => $printCode .= ' ? '.$printCode.'|date(\'Y-m-d H:i:s T\') : \'\'',
             'datetime_immutable', 'datetime', 'date_point' => $printCode .= ' ? '.$printCode.'|date(\'Y-m-d H:i:s\') : \'\'',
             'dateinterval' => $printCode .= ' ? '.$printCode.'.format(\'%y year(s), %m month(s), %d day(s)\') : \'\'',
             'date_immutable', 'date', 'day_point' => $printCode .= ' ? '.$printCode.'|date(\'Y-m-d\') : \'\'',
             'time_immutable', 'time', 'time_point' => $printCode .= ' ? '.$printCode.'|date(\'H:i:s\') : \'\'',
-            'json' => $printCode .= ' ? '.$printCode.'|json_encode : \'\'',
+            'json', 'jsonb' => $printCode .= ' ? '.$printCode.'|json_encode : \'\'',
             'array' => $printCode .= ' ? '.$printCode.'|join(\', \') : \'\'',
             'boolean' => $printCode .= ' ? \'Yes\' : \'No\'',
             default => $printCode,
