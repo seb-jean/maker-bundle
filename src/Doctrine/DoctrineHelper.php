@@ -11,6 +11,7 @@
 
 namespace Symfony\Bundle\MakerBundle\Doctrine;
 
+use Composer\InstalledVersions;
 use Doctrine\DBAL\Connection;
 use Doctrine\DBAL\Platforms\AbstractPlatform;
 use Doctrine\DBAL\Types\Type;
@@ -26,6 +27,7 @@ use Doctrine\Persistence\Mapping\Driver\MappingDriver;
 use Doctrine\Persistence\Mapping\Driver\MappingDriverChain;
 use Doctrine\Persistence\Mapping\MappingException as PersistenceMappingException;
 use Symfony\Bundle\MakerBundle\Util\ClassNameDetails;
+use Symfony\Component\Clock\DatePoint;
 use Symfony\Component\Uid\Ulid;
 use Symfony\Component\Uid\Uuid;
 
@@ -135,9 +137,7 @@ final class DoctrineHelper
         $entities = [];
 
         if ($this->isDoctrineInstalled()) {
-            $allMetadata = $this->getMetadata();
-
-            foreach (array_keys($allMetadata) as $classname) {
+            foreach ($this->getMappedClassNames() as $classname) {
                 $entityClassDetails = new ClassNameDetails($classname, $this->entityNamespace);
                 $entities[] = $entityClassDetails->getRelativeName();
             }
@@ -150,16 +150,7 @@ final class DoctrineHelper
 
     public function getMetadata(?string $classOrNamespace = null, bool $disconnected = false): array|ClassMetadata
     {
-        // Invalidating the cached AttributeDriver::$classNames to find new Entity classes
-        foreach ($this->mappingDriversByPrefix ?? [] as $managerName => $prefixes) {
-            foreach ($prefixes as [$prefix, $attributeDriver]) {
-                if ($attributeDriver instanceof AttributeDriver) {
-                    $classNames = (new \ReflectionClass(AttributeDriver::class))->getProperty('classNames');
-
-                    $classNames->setValue($attributeDriver, null);
-                }
-            }
-        }
+        $this->invalidateClassNames();
 
         $metadata = [];
 
@@ -186,6 +177,8 @@ final class DoctrineHelper
                     $metadataDriver = $em->getConfiguration()->getMetadataDriverImpl();
 
                     if ($this->isInstanceOf($metadataDriver, MappingDriverChain::class)) {
+                        $classNames = (new \ReflectionClass(AttributeDriver::class))->getProperty('classNames');
+
                         foreach ($metadataDriver->getDrivers() as $driver) {
                             if ($this->isInstanceOf($driver, AttributeDriver::class)) {
                                 $classNames->setValue($driver, null);
@@ -215,7 +208,7 @@ final class DoctrineHelper
 
     public function createDoctrineDetails(string $entityClassName): ?EntityDetails
     {
-        $metadata = $this->getMetadata($entityClassName);
+        $metadata = $this->findClassMetadata($entityClassName);
 
         if ($this->isInstanceOf($metadata, ClassMetadata::class)) {
             return new EntityDetails($metadata);
@@ -230,7 +223,61 @@ final class DoctrineHelper
             return false;
         }
 
-        return (bool) $this->getMetadata($className);
+        return null !== $this->findClassMetadata($className);
+    }
+
+    /**
+     * Invalidates the cached AttributeDriver::$classNames to find new Entity classes.
+     */
+    private function invalidateClassNames(): void
+    {
+        foreach ($this->mappingDriversByPrefix ?? [] as $managerName => $prefixes) {
+            foreach ($prefixes as [$prefix, $attributeDriver]) {
+                if ($attributeDriver instanceof AttributeDriver) {
+                    $classNames = (new \ReflectionClass(AttributeDriver::class))->getProperty('classNames');
+
+                    $classNames->setValue($attributeDriver, null);
+                }
+            }
+        }
+    }
+
+    /**
+     * The classes the entity managers map, as their mapping drivers list them:
+     * unlike getMetadata(), this does not load the metadata of each class.
+     *
+     * @return string[]
+     */
+    private function getMappedClassNames(): array
+    {
+        $this->invalidateClassNames();
+
+        $classNames = [];
+
+        /** @var EntityManagerInterface $em */
+        foreach ($this->getRegistry()->getManagers() as $em) {
+            foreach ($em->getConfiguration()->getMetadataDriverImpl()?->getAllClassNames() ?? [] as $className) {
+                $classNames[$className] = $className;
+            }
+        }
+
+        return array_values($classNames);
+    }
+
+    /**
+     * The metadata of the class, or null if no entity manager maps it:
+     * unlike getMetadata(), this does not load the metadata of every entity.
+     */
+    private function findClassMetadata(string $className): ?ClassMetadata
+    {
+        try {
+            $em = $this->getRegistry()->getManagerForClass($className);
+        } catch (\ReflectionException) {
+            // the class does not exist
+            return null;
+        }
+
+        return $em?->getClassMetadata($className);
     }
 
     /**
@@ -251,14 +298,25 @@ final class DoctrineHelper
             'float' => Types::FLOAT === $columnType,
             'int' => Types::INTEGER === $columnType,
             'string' => Types::STRING === $columnType,
+            '\\'.DatePoint::class => 'date_point' === $columnType && self::isDatePointTypeInferred(),
             default => false,
         };
+    }
+
+    /**
+     * Since Symfony 8.2, the Doctrine bridge registers a typed field mapper
+     * that maps the DatePoint properties to the "date_point" type.
+     */
+    private static function isDatePointTypeInferred(): bool
+    {
+        return InstalledVersions::isInstalled('symfony/doctrine-bridge')
+            && version_compare(InstalledVersions::getVersion('symfony/doctrine-bridge') ?? '', '8.2', '>=');
     }
 
     public static function getPropertyTypeForColumn(string $columnType): ?string
     {
         $propertyType = match ($columnType) {
-            Types::STRING, Types::TEXT, Types::GUID, Types::BIGINT, Types::DECIMAL => 'string',
+            Types::STRING, Types::ASCII_STRING, Types::TEXT, Types::GUID, Types::BIGINT, Types::DECIMAL => 'string',
             'array', 'simple_array', Types::JSON, 'jsonb' => 'array',
             Types::BOOLEAN => 'bool',
             Types::INTEGER, Types::SMALLINT => 'int',
